@@ -117,6 +117,10 @@ func newRootCommand(g *GlobalOptions) *cobra.Command {
 		newValidateCommand(g),
 		newUpCommand(g),
 		newDownCommand(g),
+		newRenderCommand(g),
+		newDeployCommand(g),
+		newStatusCommand(g),
+		newCredsCommand(g),
 	)
 	return root
 }
