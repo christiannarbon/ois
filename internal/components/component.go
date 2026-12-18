@@ -68,6 +68,9 @@ type Deployer interface {
 	// of a rendered file on disk (for helm -f).
 	Files() []File
 	FilePath(f File) string
+	// HelmValuesFiles returns the absolute paths of this component's KindHelmValues files,
+	// in Render order — pass them to helm.Release.ValuesFiles unchanged.
+	HelmValuesFiles() []string
 	// Log prints a progress line for this component.
 	Log(format string, args ...any)
 }
