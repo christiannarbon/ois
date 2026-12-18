@@ -52,6 +52,16 @@ func (d *deployer) Versions() map[string]string   { return d.rc.Versions }
 func (d *deployer) Files() []File                 { return d.files }
 func (d *deployer) FilePath(f File) string        { return filepath.Join(d.dir, filepath.FromSlash(f.Path)) }
 
+func (d *deployer) HelmValuesFiles() []string {
+	var out []string
+	for _, f := range d.files {
+		if f.Kind == KindHelmValues {
+			out = append(out, d.FilePath(f))
+		}
+	}
+	return out
+}
+
 func (d *deployer) Log(format string, args ...any) {
 	fmt.Fprintf(d.out, "[%s] %s\n", d.name, fmt.Sprintf(format, args...))
 }

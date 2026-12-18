@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,8 +14,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/christiannarbon/ois/internal/cluster"
 	"github.com/christiannarbon/ois/internal/components"
+	"github.com/christiannarbon/ois/internal/creds"
 	"github.com/christiannarbon/ois/internal/execx"
+	"github.com/christiannarbon/ois/internal/kube"
 	"github.com/christiannarbon/ois/internal/spec"
 )
 
@@ -123,8 +127,13 @@ func newCompTest(t *testing.T) *compTest {
 }
 
 func (c *compTest) run(args ...string) (code int, stdout, stderr string) {
+	return c.runWith(&GlobalOptions{}, args...)
+}
+
+// runWith is run with test-only GlobalOptions fields (stdin, terminal) preset.
+func (c *compTest) runWith(g *GlobalOptions, args ...string) (code int, stdout, stderr string) {
 	var out, errBuf bytes.Buffer
-	g := &GlobalOptions{Stdout: &out, Stderr: &errBuf, runnerOverride: c.f}
+	g.Stdout, g.Stderr, g.runnerOverride = &out, &errBuf, c.f
 	root := newRootCommand(g)
 	root.SetArgs(args)
 	code = run(root, &errBuf)
@@ -247,7 +256,8 @@ func TestDeployOrderSecretsAndOutput(t *testing.T) {
 	if c.f.CommandLines()[0] != compContexts {
 		t.Fatalf("context guard not first: %v", c.f.CommandLines())
 	}
-	re := regexp.MustCompile(`^▶ deploying fake \(namespace fake\)
+	re := regexp.MustCompile(`^▶ profile dev → context ois-comptest \(target minikube, tier dev\)
+▶ deploying fake \(namespace fake\)
 ✓ fake deployed \(\d+s\)
 ▶ deploying fake2 \(namespace fake2\)
 ✓ fake2 deployed \(\d+s\)
@@ -286,7 +296,7 @@ func TestDeployGeneratesSecret(t *testing.T) {
 
 func TestDeployNamespacePrefix(t *testing.T) {
 	c := newCompTest(t)
-	code, out, errOut := c.run("deploy", "fake", "--profile", "lake")
+	code, out, errOut := c.run("deploy", "fake", "--profile", "lake", "--yes")
 	if code != ExitOK {
 		t.Fatalf("code %d stderr %q", code, errOut)
 	}
@@ -299,34 +309,112 @@ func TestDeployNamespacePrefix(t *testing.T) {
 			t.Fatalf("call outside the profile context: %q", line)
 		}
 	}
-	if !strings.HasPrefix(out, "▶ deploying fake (namespace lake-fake)\n") {
+	if !strings.HasPrefix(out, "▶ profile lake → context lake-admin (target kubernetes, tier production)\n▶ deploying fake (namespace lake-fake)\n") {
 		t.Fatalf("stdout %q", out)
 	}
 }
 
-func TestDeployExistingSecretsMissing(t *testing.T) {
+func TestDeployUnsupportedProfile(t *testing.T) {
 	c := newCompTest(t)
-	c.secret("prod-admin", "fake", "ois-fake-credentials", map[string]string{"user": "admin"})
-	code, out, errOut := c.run("deploy", "--profile", "prod")
+	code, out, errOut := c.run("deploy", "--profile", "prod", "--yes")
 	if code != ExitError {
 		t.Fatalf("code %d", code)
 	}
-	if len(fakeState.deployed) != 0 {
-		t.Fatalf("Deploy called: %v", fakeState.deployed)
-	}
-	want := "✗ fake failed: secrets: existing — create these Secrets first:\n" +
-		"  fake/ois-fake-credentials: password\n" +
-		"inspect rendered files in .ois/deploy/prod/fake/\n"
+	want := "error: profile \"prod\" uses features this version of ois cannot deploy yet:\n" +
+		"  - secrets: existing\n" +
+		"run \"ois render --profile prod\" to inspect what would be applied\n"
 	if errOut != want {
 		t.Fatalf("stderr\n%s\nwant\n%s", errOut, want)
 	}
-	if strings.Contains(out, "fake2") {
-		t.Fatalf("continued after failure: %q", out)
+	if out != "▶ profile prod → context prod-admin (target kubernetes, tier production)\n" {
+		t.Fatalf("stdout %q", out)
+	}
+	if calls := c.f.CommandLines(); len(calls) != 0 || len(fakeState.deployed) != 0 {
+		t.Fatalf("calls %v, deployed %v", calls, fakeState.deployed)
+	}
+	if code, _, _ := c.run("render", "--profile", "prod"); code != ExitOK {
+		t.Fatalf("render of an unsupported profile: code %d", code)
+	}
+}
+
+func TestDeployNonMinikubeNeedsYes(t *testing.T) {
+	c := newCompTest(t)
+	notTTY := func(io.Reader) bool { return false }
+	code, _, errOut := c.runWith(&GlobalOptions{terminal: notTTY}, "deploy", "--profile", "lake")
+	if code != ExitError || errOut != "error: refusing to deploy to a non-minikube cluster without --yes when not interactive\n" {
+		t.Fatalf("code %d stderr %q", code, errOut)
+	}
+	if calls := c.f.CommandLines(); len(calls) != 0 || len(fakeState.deployed) != 0 {
+		t.Fatalf("calls %v, deployed %v", calls, fakeState.deployed)
+	}
+
+	c.secret("lake-admin", "lake-fake", "ois-fake-credentials", map[string]string{"user": "admin", "password": "p"})
+	code, _, errOut = c.runWith(&GlobalOptions{terminal: notTTY}, "deploy", "--profile", "lake", "--yes")
+	if code != ExitOK || !slices.Equal(fakeState.deployed, []string{"fake", "fake2"}) {
+		t.Fatalf("--yes: code %d stderr %q deployed %v", code, errOut, fakeState.deployed)
+	}
+}
+
+func TestDeployNonMinikubePromptsOnTTY(t *testing.T) {
+	tty := func(io.Reader) bool { return true }
+	for _, tc := range []struct {
+		answer string
+		code   int
+	}{{"y\n", ExitOK}, {"\n", ExitError}} {
+		c := newCompTest(t)
+		fakeState.disabled["fake2"] = true
+		g := &GlobalOptions{terminal: tty, stdin: strings.NewReader(tc.answer)}
+		code, _, errOut := c.runWith(g, "deploy", "--profile", "lake")
+		if code != tc.code {
+			t.Fatalf("answer %q: code %d stderr %q", tc.answer, code, errOut)
+		}
+		if !strings.HasPrefix(errOut, `Deploy fake to context "lake-admin" (profile lake)? [y/N] `) {
+			t.Fatalf("answer %q: stderr %q", tc.answer, errOut)
+		}
+		if tc.code != ExitOK && len(c.f.Calls) != 0 {
+			t.Fatalf("declined but ran %v", c.f.CommandLines())
+		}
+	}
+}
+
+func TestDeployMinikubeNeverPrompts(t *testing.T) {
+	c := newCompTest(t)
+	fakeState.disabled["fake2"] = true
+	g := &GlobalOptions{terminal: func(io.Reader) bool { return true }, stdin: strings.NewReader("")}
+	code, _, errOut := c.runWith(g, "deploy")
+	if code != ExitOK || strings.Contains(errOut, "[y/N]") {
+		t.Fatalf("code %d stderr %q", code, errOut)
+	}
+}
+
+// secrets: existing is refused by CheckSupported for now; the check itself stays ready.
+func TestDeployExistingSecretsCheck(t *testing.T) {
+	c := newCompTest(t)
+	c.secret("prod-admin", "fake", "ois-fake-credentials", map[string]string{"user": "admin"})
+	var out bytes.Buffer
+	g := &GlobalOptions{Stdout: &out}
+	rc := components.RenderContext{Profile: spec.ResolvedProfile{Secrets: spec.SecretsExisting}}
+	k := kube.New(c.f, cluster.Target{Context: "prod-admin"})
+	d := &deployRun{g: g, rc: rc, kube: k, store: &creds.Store{Kube: k}}
+	specs := []components.SecretSpec{
+		{Namespace: "fake", Name: "ois-fake-credentials", Keys: []string{"user", "password"}},
+		{Namespace: "fake2", Name: "ois-fake2-fake", Keys: []string{"user"}},
+	}
+	err := d.ensureSecrets(context.Background(), "fake", specs)
+	want := "secrets: existing — create these Secrets first:\n" +
+		"  fake/ois-fake-credentials: password\n" +
+		"  fake2/ois-fake2-fake: user"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err %v\nwant\n%s", err, want)
 	}
 	for _, line := range c.f.CommandLines() {
-		if strings.Contains(line, "apply") && strings.Contains(line, "Secret") {
-			t.Fatalf("existing mode wrote a Secret: %q", line)
+		if strings.Contains(line, "apply") {
+			t.Fatalf("existing mode wrote something: %q", line)
 		}
+	}
+	g.DryRun = true
+	if err := d.ensureSecrets(context.Background(), "fake", specs); err != nil || !strings.HasPrefix(out.String(), "note: dry run cannot read Secrets") {
+		t.Fatalf("dry run: err %v stdout %q", err, out.String())
 	}
 }
 
@@ -356,7 +444,7 @@ func TestDeployNamedSkipsDependency(t *testing.T) {
 	if !slices.Equal(fakeState.deployed, []string{"fake2"}) {
 		t.Fatalf("deployed %v", fakeState.deployed)
 	}
-	if !strings.HasPrefix(out, "note: fake is a dependency of fake2 and was not redeployed\n▶ deploying fake2") {
+	if !strings.HasPrefix(out, "▶ profile dev → context ois-comptest (target minikube, tier dev)\nnote: fake is a dependency of fake2 and was not redeployed\n▶ deploying fake2") {
 		t.Fatalf("stdout %q", out)
 	}
 }
