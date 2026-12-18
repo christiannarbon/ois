@@ -29,7 +29,7 @@ func newDeployCommand(g *GlobalOptions) *cobra.Command {
 }
 
 func runDeploy(ctx context.Context, g *GlobalOptions, names []string) error {
-	r, t, err := g.Target(ctx)
+	r, err := g.Resolve()
 	if err != nil {
 		return err
 	}
@@ -41,9 +41,28 @@ func runDeploy(ctx context.Context, g *GlobalOptions, names []string) error {
 	if err != nil {
 		return err
 	}
+	p := r.Profile
+	fmt.Fprintf(g.Stdout, "▶ profile %s → context %s (target %s, tier %s)\n", p.Name, p.Context, p.Target, p.Tier)
+	if err := components.CheckSupported(rc); err != nil {
+		return err
+	}
 	if len(cs) == 0 {
 		fmt.Fprintln(g.Stdout, "no enabled components to deploy")
 		return nil
+	}
+	if p.Target != spec.TargetMinikube {
+		var list []string
+		for _, c := range cs {
+			list = append(list, c.Name())
+		}
+		prompt := fmt.Sprintf("Deploy %s to context %q (profile %s)?", strings.Join(list, ", "), p.Context, p.Name)
+		if err := confirm(g, g.input(), prompt, "deploy to a non-minikube cluster"); err != nil {
+			return err
+		}
+	}
+	t, err := cluster.RequireContext(ctx, g.Runner(), r.Project, p)
+	if err != nil {
+		return err
 	}
 	dir := stateDir(r, "deploy")
 	files, err := components.RenderAll(rc, cs, dir)
