@@ -1,0 +1,14 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+  namespace: test-chart
+  labels: {app.kubernetes.io/component: test-chart, app.kubernetes.io/managed-by: ois, app.kubernetes.io/part-of: demo}
+spec:
+  template:
+    spec:
+      containers:
+        - name: db
+          resources:
+            requests:
+              memory: 64Mi
