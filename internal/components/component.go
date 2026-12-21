@@ -95,13 +95,17 @@ type Component interface {
 type SecretSpec = creds.SecretSpec
 type SecretRef = creds.SecretRef
 
-// Pauser is implemented by components that need a non-generic way to scale to zero
-// (kafka, flink). Others get the generic default.
+// Pauser is implemented by components whose workloads are managed by an operator, or
+// that need a custom order. Without it, ois scales the namespace's Deployments and
+// StatefulSets.
 type Pauser interface {
 	Pause(ctx context.Context, d Deployer) error
 	Resume(ctx context.Context, d Deployer) error
 	Paused(ctx context.Context, d Deployer) (bool, error)
 }
+
+// PausedReplicasAnnotation records a workload's replica count while paused.
+const PausedReplicasAnnotation = "ois/paused-replicas"
 
 // UIEndpoint is something `ois open` can port-forward.
 type UIEndpoint struct {

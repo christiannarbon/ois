@@ -25,6 +25,7 @@ func newStatusCommand(g *GlobalOptions) *cobra.Command {
 type statusRow struct {
 	name, namespace string
 	health          components.Health
+	paused          bool
 }
 
 func runStatus(ctx context.Context, g *GlobalOptions) error {
@@ -52,12 +53,18 @@ func runStatus(ctx context.Context, g *GlobalOptions) error {
 		row := statusRow{name: c.Name(), namespace: rc.Namespace(c.BaseNamespace())}
 		files, err := c.Render(rc)
 		if err == nil {
-			row.health, err = c.Status(ctx, components.NewDeployer(runner, t, rc, c, files, dir, g.Stderr))
+			d := components.NewDeployer(runner, t, rc, c, files, dir, g.Stderr)
+			if row.paused, err = components.IsPaused(ctx, c, d); err == nil && !row.paused {
+				row.health, err = c.Status(ctx, d)
+			}
 		}
 		if err != nil {
-			row.health = components.Health{Summary: err.Error()}
+			row.paused, row.health = false, components.Health{Summary: err.Error()}
 		}
-		allReady = allReady && row.health.Ready
+		if row.paused {
+			row.health = components.Health{Summary: fmt.Sprintf("paused — run \"ois resume %s\"", c.Name())}
+		}
+		allReady = allReady && (row.paused || row.health.Ready)
 		rows = append(rows, row)
 	}
 	writeStatus(g.Stdout, rows, g.Verbose)
@@ -68,17 +75,23 @@ func runStatus(ctx context.Context, g *GlobalOptions) error {
 }
 
 func writeStatus(w io.Writer, rows []statusRow, details bool) {
-	nameW, nsW := len("COMPONENT"), len("NAMESPACE")
+	nameW, nsW, readyW := len("COMPONENT"), len("NAMESPACE"), len("READY")
 	for _, r := range rows {
 		nameW, nsW = max(nameW, len(r.name)), max(nsW, len(r.namespace))
+		if r.paused {
+			readyW = len("paused")
+		}
 	}
 	line := func(name, ns, ready, summary string) {
-		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("%-*s  %-*s  %-5s  %s", nameW, name, nsW, ns, ready, summary), " "))
+		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("%-*s  %-*s  %-*s  %s", nameW, name, nsW, ns, readyW, ready, summary), " "))
 	}
 	line("COMPONENT", "NAMESPACE", "READY", "SUMMARY")
 	for _, r := range rows {
 		ready := "no"
-		if r.health.Ready {
+		switch {
+		case r.paused:
+			ready = "paused"
+		case r.health.Ready:
 			ready = "yes"
 		}
 		line(r.name, r.namespace, ready, firstLine(r.health.Summary))

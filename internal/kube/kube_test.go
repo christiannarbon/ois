@@ -211,3 +211,26 @@ func TestEveryCallCarriesContext(t *testing.T) {
 		}
 	}
 }
+
+func TestScale(t *testing.T) {
+	f := &execx.Fake{}
+	if err := newClient(f).Scale(context.Background(), "storage", "deployment/rustfs", 0); err != nil {
+		t.Fatal(err)
+	}
+	assertLines(t, f, "kubectl --context ois-demo -n storage scale deployment/rustfs --replicas=0")
+}
+
+func TestAnnotate(t *testing.T) {
+	f := &execx.Fake{}
+	k := newClient(f)
+	ctx := context.Background()
+	if err := k.Annotate(ctx, "storage", "statefulset/db", "ois/paused-replicas", "2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.RemoveAnnotation(ctx, "storage", "statefulset/db", "ois/paused-replicas"); err != nil {
+		t.Fatal(err)
+	}
+	assertLines(t, f,
+		"kubectl --context ois-demo -n storage annotate statefulset/db ois/paused-replicas=2 --overwrite",
+		"kubectl --context ois-demo -n storage annotate statefulset/db ois/paused-replicas-")
+}
