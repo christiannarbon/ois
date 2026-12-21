@@ -121,6 +121,8 @@ func newRootCommand(g *GlobalOptions) *cobra.Command {
 		newDeployCommand(g),
 		newStatusCommand(g),
 		newCredsCommand(g),
+		newPauseCommand(g),
+		newResumeCommand(g),
 	)
 	return root
 }
