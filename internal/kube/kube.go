@@ -121,6 +121,24 @@ func (k *Client) Delete(ctx context.Context, ns, resource string) error {
 	return err
 }
 
+// Scale runs `kubectl scale -n ns <kind/name> --replicas=<n>`.
+func (k *Client) Scale(ctx context.Context, ns, resource string, replicas int) error {
+	_, err := k.Run.Run(ctx, k.kubectl(inNamespace(ns, "scale", resource, "--replicas="+strconv.Itoa(replicas))...))
+	return err
+}
+
+// Annotate runs `kubectl annotate -n ns <kind/name> key=value --overwrite`.
+func (k *Client) Annotate(ctx context.Context, ns, resource, key, value string) error {
+	_, err := k.Run.Run(ctx, k.kubectl(inNamespace(ns, "annotate", resource, key+"="+value, "--overwrite")...))
+	return err
+}
+
+// RemoveAnnotation runs `kubectl annotate -n ns <kind/name> key-`; a missing key is fine.
+func (k *Client) RemoveAnnotation(ctx context.Context, ns, resource, key string) error {
+	_, err := k.Run.Run(ctx, k.kubectl(inNamespace(ns, "annotate", resource, key+"-")...))
+	return err
+}
+
 // GetJSON runs `kubectl get -n ns <args...> -o json` and returns stdout.
 // NotFound, and empty output in dry run, return (nil, false, nil).
 func (k *Client) GetJSON(ctx context.Context, ns string, args ...string) ([]byte, bool, error) {
