@@ -10,11 +10,6 @@ import (
 	"strings"
 )
 
-const (
-	managedByLabel = "app.kubernetes.io/managed-by"
-	partOfLabel    = "app.kubernetes.io/part-of"
-)
-
 // Pause pauses one component: Pauser if implemented, otherwise the generic scale-down.
 // It returns how many workloads the generic path scaled to zero (0 with a Pauser).
 func Pause(ctx context.Context, c Component, d Deployer) (int, error) {
@@ -31,6 +26,7 @@ func Pause(ctx context.Context, c Component, d Deployer) (int, error) {
 		if w.paused() {
 			continue
 		}
+		// A workload that runs again (a deploy, or a pause cut short) records its count anew.
 		if err := d.Kube().Annotate(ctx, ns, w.resource(), PausedReplicasAnnotation, strconv.Itoa(w.replicas())); err != nil {
 			return n, err
 		}
@@ -54,7 +50,7 @@ func Resume(ctx context.Context, c Component, d Deployer) (int, error) {
 	}
 	n := 0
 	for _, w := range ws {
-		if !w.paused() {
+		if !w.annotated() {
 			continue
 		}
 		replicas, err := strconv.Atoi(w.Metadata.Annotations[PausedReplicasAnnotation])
@@ -74,7 +70,8 @@ func Resume(ctx context.Context, c Component, d Deployer) (int, error) {
 }
 
 // IsPaused reports the paused state: Pauser.Paused, or "every Deployment/StatefulSet in
-// the namespace carries the annotation" for the generic case (false if there are none).
+// the namespace carries the annotation and has zero replicas" for the generic case (false
+// if there are none).
 func IsPaused(ctx context.Context, c Component, d Deployer) (bool, error) {
 	if p, ok := c.(Pauser); ok {
 		return p.Paused(ctx, d)
@@ -104,7 +101,12 @@ type workload struct {
 
 func (w workload) resource() string { return strings.ToLower(w.Kind) + "/" + w.Metadata.Name }
 
+// paused is true only when the workload is annotated and actually scaled to zero.
 func (w workload) paused() bool {
+	return w.annotated() && w.replicas() == 0
+}
+
+func (w workload) annotated() bool {
 	_, ok := w.Metadata.Annotations[PausedReplicasAnnotation]
 	return ok
 }
@@ -120,24 +122,12 @@ func (w workload) replicas() int {
 // ownedWorkloads refuses a namespace that ois did not create for this project. A missing
 // namespace (or a dry run) has nothing to scale.
 func ownedWorkloads(ctx context.Context, d Deployer, ns string) ([]workload, error) {
-	out, found, err := d.Kube().GetJSON(ctx, "", "namespace", ns)
-	if err != nil || !found {
-		return nil, err
+	exists, err := d.Kube().CheckNamespace(ctx, ns)
+	if err != nil {
+		return nil, fmt.Errorf("%w; refusing to scale it", err)
 	}
-	var obj struct {
-		Metadata struct {
-			Labels map[string]string `json:"labels"`
-		} `json:"metadata"`
-	}
-	if err := json.Unmarshal(out, &obj); err != nil {
-		return nil, fmt.Errorf("reading namespace %s: %w", ns, err)
-	}
-	labels := obj.Metadata.Labels
-	if labels[managedByLabel] != "ois" {
-		return nil, fmt.Errorf("namespace %q is not managed by ois; refusing to scale it", ns)
-	}
-	if project := d.Kube().Project; project != "" && labels[partOfLabel] != project {
-		return nil, fmt.Errorf("namespace %q belongs to project %q, not %q; refusing to scale it", ns, labels[partOfLabel], project)
+	if !exists {
+		return nil, nil
 	}
 	return workloads(ctx, d, ns)
 }

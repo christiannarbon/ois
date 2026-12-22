@@ -10,7 +10,6 @@ import (
 
 	"github.com/christiannarbon/ois/internal/cluster"
 	"github.com/christiannarbon/ois/internal/components"
-	"github.com/christiannarbon/ois/internal/spec"
 )
 
 func newPauseCommand(g *GlobalOptions) *cobra.Command {
@@ -39,15 +38,7 @@ func runPauseResume(ctx context.Context, g *GlobalOptions, names []string, resum
 	if resume {
 		verb, icon, past, act = "resume", "▶", "resumed", components.Resume
 	}
-	r, err := g.Resolve()
-	if err != nil {
-		return err
-	}
-	rc, err := renderContext(r)
-	if err != nil {
-		return err
-	}
-	cs, err := components.Select(r, names)
+	r, rc, cs, err := loadComponents(g, names)
 	if err != nil {
 		return err
 	}
@@ -59,20 +50,19 @@ func runPauseResume(ctx context.Context, g *GlobalOptions, names []string, resum
 		slices.Reverse(cs)
 	}
 	p := r.Profile
-	if p.Target != spec.TargetMinikube {
-		var list []string
-		for _, c := range cs {
-			list = append(list, c.Name())
-		}
-		prompt := fmt.Sprintf("%s %s in context %q (profile %s)?", strings.ToUpper(verb[:1])+verb[1:], strings.Join(list, ", "), p.Context, p.Name)
-		if err := confirm(g, g.input(), prompt, verb+" components on a non-minikube cluster"); err != nil {
-			return err
-		}
+	prompt := fmt.Sprintf("%s %s in context %q (profile %s)?", strings.ToUpper(verb[:1])+verb[1:], strings.Join(componentNames(cs), ", "), p.Context, p.Name)
+	if err := confirmTarget(g, p, prompt, verb+" components on a non-minikube cluster"); err != nil {
+		return err
 	}
 	t, err := cluster.RequireContext(ctx, g.Runner(), r.Project, p)
 	if err != nil {
 		return err
 	}
+	unlock, err := lockProfile(g, r)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	runner, dir := g.Runner(), stateDir(r, "deploy")
 	for _, c := range cs {
 		files, err := c.Render(rc)

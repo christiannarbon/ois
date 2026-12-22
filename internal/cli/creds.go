@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/christiannarbon/ois/internal/components"
+	"github.com/christiannarbon/ois/internal/cluster"
 	"github.com/christiannarbon/ois/internal/creds"
 	"github.com/christiannarbon/ois/internal/kube"
 )
@@ -33,15 +33,11 @@ type credSet struct {
 }
 
 func runCreds(ctx context.Context, g *GlobalOptions, name string, asJSON bool) error {
-	r, t, err := g.Target(ctx)
+	r, rc, cs, err := loadComponents(g, []string{name})
 	if err != nil {
 		return err
 	}
-	rc, err := renderContext(r)
-	if err != nil {
-		return err
-	}
-	cs, err := components.Select(r, []string{name})
+	t, err := cluster.RequireContext(ctx, g.Runner(), r.Project, r.Profile)
 	if err != nil {
 		return err
 	}

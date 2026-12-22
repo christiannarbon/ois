@@ -1,7 +1,9 @@
 package components
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -54,9 +56,13 @@ func (g *registry) selectFor(r *spec.Resolved, names []string) ([]Component, err
 	return out, nil
 }
 
+// RenderMarker is written into every component folder RenderAll fills. Only folders that
+// carry it (or are empty) are ever replaced, so a user's own folder is never deleted.
+const RenderMarker = ".ois-render"
+
 // RenderAll renders the selected components and writes files under dir
-// (dir/<component>/<file>). It removes dir/<component>/ first so stale files disappear.
-// Returns files per component name.
+// (dir/<component>/<file>). It replaces dir/<component>/ so stale files disappear, but
+// refuses a folder it did not write. Returns files per component name.
 func RenderAll(rc RenderContext, cs []Component, dir string) (map[string][]File, error) {
 	out := make(map[string][]File, len(cs))
 	for _, c := range cs {
@@ -77,7 +83,19 @@ func RenderAll(rc RenderContext, cs []Component, dir string) (map[string][]File,
 		out[c.Name()] = files
 	}
 	for _, c := range cs {
-		if err := os.RemoveAll(filepath.Join(dir, c.Name())); err != nil {
+		if err := checkReplaceable(filepath.Join(dir, c.Name())); err != nil {
+			return nil, err
+		}
+	}
+	for _, c := range cs {
+		folder := filepath.Join(dir, c.Name())
+		if err := os.RemoveAll(folder); err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(folder, RenderMarker), []byte("written by ois; replaced on every render\n"), 0o644); err != nil {
 			return nil, err
 		}
 		for _, f := range out[c.Name()] {
@@ -93,6 +111,21 @@ func RenderAll(rc RenderContext, cs []Component, dir string) (map[string][]File,
 	return out, nil
 }
 
+// checkReplaceable allows a missing or empty folder, or one RenderAll wrote before.
+func checkReplaceable(folder string) error {
+	entries, err := os.ReadDir(folder)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && len(entries) == 0 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(folder, RenderMarker)); err != nil {
+		return fmt.Errorf("refusing to replace %s: ois did not write it (no %s in it); choose another output directory", folder, RenderMarker)
+	}
+	return nil
+}
+
 // checkPath accepts only clean, relative slash paths inside the component's folder.
 func checkPath(component, p string) error {
 	rest, ok := strings.CutPrefix(p, component+"/")
@@ -103,6 +136,8 @@ func checkPath(component, p string) error {
 		return fmt.Errorf("file %q: path must not contain ..", p)
 	case !ok || rest == "" || path.Clean(p) != p:
 		return fmt.Errorf("file %q: path must be %s/<file>", p, component)
+	case rest == RenderMarker:
+		return fmt.Errorf("file %q: %s is reserved", p, RenderMarker)
 	}
 	return nil
 }

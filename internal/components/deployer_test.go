@@ -42,7 +42,7 @@ func TestDeployer(t *testing.T) {
 			t.Errorf("not bound to the target context: %s", l)
 		}
 	}
-	if len(f.Calls) != 3 {
+	if len(f.Calls) != 4 {
 		t.Fatalf("calls %q", f.CommandLines())
 	}
 }

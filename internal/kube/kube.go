@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -72,9 +73,55 @@ func (k *Client) Apply(ctx context.Context, manifest []byte, secrets ...string) 
 	return err
 }
 
-// EnsureNamespace applies a Namespace labelled app.kubernetes.io/part-of=<project> and
-// app.kubernetes.io/managed-by=ois.
+// ForeignNamespaceError is returned for a namespace that exists but was not created by
+// ois for this project. ois never adopts, deploys into or scales such a namespace.
+type ForeignNamespaceError struct {
+	Name    string
+	Owner   string // the namespace's part-of label; empty if ois did not create it
+	Project string
+}
+
+func (e *ForeignNamespaceError) Error() string {
+	if e.Owner == "" {
+		return fmt.Sprintf("namespace %q exists but was not created by ois", e.Name)
+	}
+	return fmt.Sprintf("namespace %q belongs to ois project %q, not %q", e.Name, e.Owner, e.Project)
+}
+
+// CheckNamespace reports whether the namespace exists. An existing namespace without
+// app.kubernetes.io/managed-by=ois, or labelled part-of another project, is a
+// *ForeignNamespaceError.
+func (k *Client) CheckNamespace(ctx context.Context, name string) (exists bool, err error) {
+	out, found, err := k.GetJSON(ctx, "", "namespace", name)
+	if err != nil || !found {
+		return false, err
+	}
+	var ns struct {
+		Metadata struct {
+			Labels map[string]string `json:"labels"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(out, &ns); err != nil {
+		return false, fmt.Errorf("reading namespace %s: %w", name, err)
+	}
+	l := ns.Metadata.Labels
+	switch {
+	case l[managedBy] != "ois":
+		return true, &ForeignNamespaceError{Name: name, Project: k.Project}
+	case k.Project != "" && l[partOf] != k.Project:
+		return true, &ForeignNamespaceError{Name: name, Owner: l[partOf], Project: k.Project}
+	}
+	return true, nil
+}
+
+// EnsureNamespace creates a Namespace labelled app.kubernetes.io/part-of=<project> and
+// app.kubernetes.io/managed-by=ois. An existing namespace must already be this project's
+// (see CheckNamespace); it is never relabelled.
 func (k *Client) EnsureNamespace(ctx context.Context, name string) error {
+	exists, err := k.CheckNamespace(ctx, name)
+	if err != nil || exists {
+		return err
+	}
 	return k.applyObject(ctx, map[string]any{
 		"apiVersion": "v1",
 		"kind":       "Namespace",
@@ -196,9 +243,11 @@ var jobPoll = 2 * time.Second
 // if equal and the Job completed, does nothing. Otherwise it deletes the old Job, applies
 // the new one, waits until it completes, and records the hash. Re-runs are no-ops.
 // A Job that fails is reported as soon as it fails, with the end of its logs.
-func (k *Client) RunSetupJob(ctx context.Context, ns, name string, manifest []byte, timeout time.Duration) error {
-	sum := sha256.Sum256(manifest)
-	hash := hex.EncodeToString(sum[:])
+//
+// inputs are hashed with the manifest: pass what the Job reads by reference (a Secret's
+// values, a script in a ConfigMap) so a change there re-runs it too. Only the hash is kept.
+func (k *Client) RunSetupJob(ctx context.Context, ns, name string, manifest []byte, timeout time.Duration, inputs ...[]byte) error {
+	hash := setupJobHash(manifest, inputs)
 	recorded, err := k.recordedJobHash(ctx, ns, name)
 	if err != nil {
 		return err
@@ -222,6 +271,20 @@ func (k *Client) RunSetupJob(ctx context.Context, ns, name string, manifest []by
 		return err
 	}
 	return k.patchJobHash(ctx, ns, name, hash)
+}
+
+// setupJobHash is the sha256 of manifest alone when there are no inputs, so hashes recorded
+// before inputs existed stay valid. Each input is length-prefixed.
+func setupJobHash(manifest []byte, inputs [][]byte) string {
+	h := sha256.New()
+	h.Write(manifest)
+	for _, in := range inputs {
+		var n [8]byte
+		binary.BigEndian.PutUint64(n[:], uint64(len(in)))
+		h.Write(n[:])
+		h.Write(in)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // ForgetSetupJob removes name's hash from ConfigMap ois-jobs, so the next RunSetupJob

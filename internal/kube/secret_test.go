@@ -94,7 +94,8 @@ func TestApplySecretKeepsValuesOffArgv(t *testing.T) {
 	if !maps.Equal(s.StringData, data) {
 		t.Fatalf("stringData %v", s.StringData)
 	}
-	wantLabels := map[string]string{"app.kubernetes.io/component": "storage", "app.kubernetes.io/managed-by": "ois"}
+	wantLabels := map[string]string{"app.kubernetes.io/component": "storage", "app.kubernetes.io/managed-by": "ois",
+		"app.kubernetes.io/part-of": "demo"}
 	if !maps.Equal(s.Metadata.Labels, wantLabels) {
 		t.Fatalf("labels %v", s.Metadata.Labels)
 	}

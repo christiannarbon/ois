@@ -26,15 +26,7 @@ func newRenderCommand(g *GlobalOptions) *cobra.Command {
 }
 
 func runRender(g *GlobalOptions, names []string, outDir string) error {
-	r, err := g.Resolve()
-	if err != nil {
-		return err
-	}
-	rc, err := renderContext(r)
-	if err != nil {
-		return err
-	}
-	cs, err := components.Select(r, names)
+	r, rc, cs, err := loadComponents(g, names)
 	if err != nil {
 		return err
 	}

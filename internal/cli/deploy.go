@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -29,15 +30,7 @@ func newDeployCommand(g *GlobalOptions) *cobra.Command {
 }
 
 func runDeploy(ctx context.Context, g *GlobalOptions, names []string) error {
-	r, err := g.Resolve()
-	if err != nil {
-		return err
-	}
-	rc, err := renderContext(r)
-	if err != nil {
-		return err
-	}
-	cs, err := components.Select(r, names)
+	r, rc, cs, err := loadComponents(g, names)
 	if err != nil {
 		return err
 	}
@@ -50,21 +43,24 @@ func runDeploy(ctx context.Context, g *GlobalOptions, names []string) error {
 		fmt.Fprintln(g.Stdout, "no enabled components to deploy")
 		return nil
 	}
-	if p.Target != spec.TargetMinikube {
-		var list []string
-		for _, c := range cs {
-			list = append(list, c.Name())
-		}
-		prompt := fmt.Sprintf("Deploy %s to context %q (profile %s)?", strings.Join(list, ", "), p.Context, p.Name)
-		if err := confirm(g, g.input(), prompt, "deploy to a non-minikube cluster"); err != nil {
-			return err
-		}
+	prompt := fmt.Sprintf("Deploy %s to context %q (profile %s)?", strings.Join(componentNames(cs), ", "), p.Context, p.Name)
+	if err := confirmTarget(g, p, prompt, "deploy to a non-minikube cluster"); err != nil {
+		return err
 	}
 	t, err := cluster.RequireContext(ctx, g.Runner(), r.Project, p)
 	if err != nil {
 		return err
 	}
+	unlock, err := lockProfile(g, r)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	// A dry run renders into its own folder, so the files of the last real deploy stay.
 	dir := stateDir(r, "deploy")
+	if g.DryRun {
+		dir = stateDir(r, "dry-run")
+	}
 	files, err := components.RenderAll(rc, cs, dir)
 	if err != nil {
 		return err
@@ -80,7 +76,12 @@ func runDeploy(ctx context.Context, g *GlobalOptions, names []string) error {
 		start := time.Now()
 		if err := d.deploy(ctx, c, files[c.Name()]); err != nil {
 			fmt.Fprintf(g.Stderr, "✗ %s failed: %v\n", c.Name(), err)
-			fmt.Fprintf(g.Stderr, "inspect rendered files in %s%c\n", relPath(filepath.Join(dir, c.Name())), filepath.Separator)
+			var foreign *kube.ForeignNamespaceError
+			if errors.As(err, &foreign) {
+				fmt.Fprintf(g.Stderr, "set a namespace_prefix for profile %s so ois uses namespaces of its own\n", p.Name)
+			} else {
+				fmt.Fprintf(g.Stderr, "inspect rendered files in %s%c\n", relPath(filepath.Join(dir, c.Name())), filepath.Separator)
+			}
 			return errSilent
 		}
 		fmt.Fprintf(g.Stdout, "✓ %s deployed (%s)\n", c.Name(), time.Since(start).Round(time.Second))
@@ -99,6 +100,8 @@ type deployRun struct {
 	dir    string
 }
 
+// deploy installs one component. A paused component stays paused: its workloads are
+// scaled back to zero after Deploy, which would otherwise start them again.
 func (d *deployRun) deploy(ctx context.Context, c components.Component, files []components.File) error {
 	ns := d.rc.Namespace(c.BaseNamespace())
 	if err := d.kube.EnsureNamespace(ctx, ns); err != nil {
@@ -107,11 +110,27 @@ func (d *deployRun) deploy(ctx context.Context, c components.Component, files []
 	if err := d.ensureSecrets(ctx, ns, c.RequiredSecrets(d.rc)); err != nil {
 		return err
 	}
-	return c.Deploy(ctx, components.NewDeployer(d.runner, d.target, d.rc, c, files, d.dir, d.g.Stdout))
+	dep := components.NewDeployer(d.runner, d.target, d.rc, c, files, d.dir, d.g.Stdout)
+	paused, err := components.IsPaused(ctx, c, dep)
+	if err != nil {
+		return err
+	}
+	if err := c.Deploy(ctx, dep); err != nil {
+		return err
+	}
+	if !paused {
+		return nil
+	}
+	if _, err := components.Pause(ctx, c, dep); err != nil {
+		return fmt.Errorf("keeping %s paused: %w", c.Name(), err)
+	}
+	fmt.Fprintf(d.g.Stdout, "note: %s is paused and stays paused — run \"ois resume %s\" to start it\n", c.Name(), c.Name())
+	return nil
 }
 
 // ensureSecrets creates or completes generated Secrets in order, so a CopyFrom source made
 // earlier exists. With secrets: existing it only checks, and lists everything missing.
+// A dry run cannot read Secrets, so it only notes the ones it would copy or expect.
 func (d *deployRun) ensureSecrets(ctx context.Context, componentNS string, specs []components.SecretSpec) error {
 	if d.rc.Profile.Secrets == spec.SecretsExisting {
 		var missing []string
@@ -142,6 +161,15 @@ func (d *deployRun) ensureSecrets(ctx context.Context, componentNS string, specs
 				return err
 			}
 			ensured = append(ensured, ns)
+		}
+		if d.g.DryRun && sp.ProvidedElsewhere() {
+			fmt.Fprintf(d.g.Stdout, "note: dry run cannot read Secrets; %s/%s must be created by another component first\n", ns, sp.Name)
+			continue
+		}
+		if d.g.DryRun && sp.CopyFrom != nil {
+			fmt.Fprintf(d.g.Stdout, "note: dry run cannot read Secrets; %s/%s would be copied from %s/%s\n",
+				ns, sp.Name, d.rc.Namespace(sp.CopyFrom.Namespace), sp.CopyFrom.Name)
+			continue
 		}
 		if _, err := d.store.Ensure(ctx, ns, sp, d.rc.Namespace); err != nil {
 			return err

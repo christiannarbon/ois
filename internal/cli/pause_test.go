@@ -91,7 +91,7 @@ func TestPauseRefusesForeignNamespace(t *testing.T) {
 	c := newCompTest(t)
 	c.f.On("kubectl --context ois-comptest get namespace fake -o json", execx.Result{Stdout: []byte(`{"metadata": {"name": "fake"}}`)}, nil)
 	code, _, errOut := c.run("pause", "fake")
-	if code != ExitError || errOut != "error: pause fake: namespace \"fake\" is not managed by ois; refusing to scale it\n" {
+	if code != ExitError || errOut != "error: pause fake: namespace \"fake\" exists but was not created by ois; refusing to scale it\n" {
 		t.Fatalf("code %d stderr %q", code, errOut)
 	}
 	if len(c.scaleCalls()) != 0 {

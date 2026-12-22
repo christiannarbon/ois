@@ -108,8 +108,8 @@ func TestPauseDefaultReplicas(t *testing.T) {
 func TestPauseRefusesForeignNamespace(t *testing.T) {
 	c := &fake{name: "test-store"}
 	for labels, want := range map[string]string{
-		`{}`: `namespace "test-store" is not managed by ois; refusing to scale it`,
-		`{"app.kubernetes.io/managed-by": "ois", "app.kubernetes.io/part-of": "other"}`: `namespace "test-store" belongs to project "other", not "demo"; refusing to scale it`,
+		`{}`: `namespace "test-store" exists but was not created by ois; refusing to scale it`,
+		`{"app.kubernetes.io/managed-by": "ois", "app.kubernetes.io/part-of": "other"}`: `namespace "test-store" belongs to ois project "other", not "demo"; refusing to scale it`,
 	} {
 		f := (&execx.Fake{}).On(nsGet, out(`{"metadata": {"labels": `+labels+`}}`), nil).On(workloadGet, out(running), nil)
 		d := pauseDeployer(t, f, c)
@@ -203,5 +203,31 @@ func TestPauseUsesPauser(t *testing.T) {
 	c.err = errors.New("operator says no")
 	if _, err := Pause(ctx, c, d); err == nil || err.Error() != "operator says no" {
 		t.Fatalf("err %v", err)
+	}
+}
+
+// An annotated workload that runs again (a pause cut short, or a deploy that restored the
+// chart's replicas) is not paused: pause records its current count and scales it down.
+func TestPauseAnnotatedButRunning(t *testing.T) {
+	c := &fake{name: "test-store"}
+	half := `{"items": [
+	  {"kind": "StatefulSet", "metadata": {"name": "db", "annotations": {"ois/paused-replicas": "1"}}, "spec": {"replicas": 0}},
+	  {"kind": "Deployment", "metadata": {"name": "api", "annotations": {"ois/paused-replicas": "2"}}, "spec": {"replicas": 3}}]}`
+	f := (&execx.Fake{}).On(nsGet, out(ownedNS), nil).On(workloadGet, out(half), nil)
+	d := pauseDeployer(t, f, c)
+	ctx := context.Background()
+	if p, err := IsPaused(ctx, c, d); err != nil || p {
+		t.Fatalf("half paused reported as paused: %v, %v", p, err)
+	}
+	n, err := Pause(ctx, c, d)
+	if err != nil || n != 1 {
+		t.Fatalf("pause: %d, %v", n, err)
+	}
+	want := []string{
+		"annotate deployment/api ois/paused-replicas=3 --overwrite",
+		"scale deployment/api --replicas=0",
+	}
+	if got := scaleCalls(f); !slices.Equal(got, want) {
+		t.Fatalf("calls\n%s", strings.Join(got, "\n"))
 	}
 }

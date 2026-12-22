@@ -71,7 +71,8 @@ func TestEnsureNamespace(t *testing.T) {
 	if err := newClient(f).EnsureNamespace(context.Background(), "storage"); err != nil {
 		t.Fatal(err)
 	}
-	assertLines(t, f, "kubectl --context ois-demo apply --server-side --field-manager=ois --force-conflicts -f -")
+	assertLines(t, f, "kubectl --context ois-demo get namespace storage -o json",
+		"kubectl --context ois-demo apply --server-side --field-manager=ois --force-conflicts -f -")
 	var ns struct {
 		Kind     string
 		Metadata struct {
@@ -79,7 +80,7 @@ func TestEnsureNamespace(t *testing.T) {
 			Labels map[string]string
 		}
 	}
-	if err := json.Unmarshal(stdin(t, f.Calls[0]), &ns); err != nil {
+	if err := json.Unmarshal(stdin(t, f.Calls[1]), &ns); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{"app.kubernetes.io/part-of": "demo", "app.kubernetes.io/managed-by": "ois"}
@@ -87,6 +88,60 @@ func TestEnsureNamespace(t *testing.T) {
 		ns.Metadata.Labels["app.kubernetes.io/part-of"] != want["app.kubernetes.io/part-of"] ||
 		ns.Metadata.Labels["app.kubernetes.io/managed-by"] != want["app.kubernetes.io/managed-by"] {
 		t.Fatalf("got %+v", ns)
+	}
+}
+
+func nsJSON(labels string) execx.Result {
+	return execx.Result{Stdout: []byte(`{"metadata": {"name": "storage", "labels": ` + labels + `}}`)}
+}
+
+// An existing namespace is never relabelled: this project's is left alone, any other is refused.
+func TestEnsureNamespaceExisting(t *testing.T) {
+	const get = "kubectl --context ois-demo get namespace storage -o json"
+	cases := []struct {
+		name, labels, err string
+	}{
+		{"own", `{"app.kubernetes.io/managed-by": "ois", "app.kubernetes.io/part-of": "demo"}`, ""},
+		{"not ois", `{"team": "data"}`, `namespace "storage" exists but was not created by ois`},
+		{"no labels", `null`, `namespace "storage" exists but was not created by ois`},
+		{"other project", `{"app.kubernetes.io/managed-by": "ois", "app.kubernetes.io/part-of": "shop"}`,
+			`namespace "storage" belongs to ois project "shop", not "demo"`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := (&execx.Fake{}).On(get, nsJSON(c.labels), nil)
+			err := newClient(f).EnsureNamespace(context.Background(), "storage")
+			assertLines(t, f, get)
+			if c.err == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var foreign *ForeignNamespaceError
+			if !errors.As(err, &foreign) || err.Error() != c.err {
+				t.Fatalf("err %v, want %q", err, c.err)
+			}
+		})
+	}
+}
+
+func TestCheckNamespace(t *testing.T) {
+	const get = "kubectl --context ois-demo get namespace storage -o json"
+	f := (&execx.Fake{}).On(get, execx.Result{}, notFound("namespaces", "storage"))
+	if exists, err := newClient(f).CheckNamespace(context.Background(), "storage"); exists || err != nil {
+		t.Fatalf("missing: %v %v", exists, err)
+	}
+	f = (&execx.Fake{}).On(get, execx.Result{Stdout: []byte("{")}, nil)
+	if _, err := newClient(f).CheckNamespace(context.Background(), "storage"); err == nil {
+		t.Fatal("bad JSON accepted")
+	}
+	// Without a project only managed-by is checked.
+	f = (&execx.Fake{}).On(get, nsJSON(`{"app.kubernetes.io/managed-by": "ois"}`), nil)
+	k := newClient(f)
+	k.Project = ""
+	if exists, err := k.CheckNamespace(context.Background(), "storage"); !exists || err != nil {
+		t.Fatalf("no project: %v %v", exists, err)
 	}
 }
 

@@ -62,24 +62,26 @@ type SecretSpec struct {
 	Labels    map[string]string
 }
 
-// providedElsewhere: another component writes this Secret at its own deploy time.
-func (sp SecretSpec) providedElsewhere() bool {
+// ProvidedElsewhere reports a spec with nothing to generate, fix or copy: another
+// component writes this Secret at its own deploy time.
+func (sp SecretSpec) ProvidedElsewhere() bool {
 	return len(sp.Generate) == 0 && len(sp.Fixed) == 0 && sp.CopyFrom == nil
 }
 
 type Store struct{ Kube *kube.Client }
 
 // Ensure returns the Secret's data, creating the Secret or adding missing keys.
-// ns is the real (prefixed) namespace of sp. Generated and Fixed keys are filled in;
-// with CopyFrom, the listed keys are copied (renamed through KeyMap) from the source
-// Secret in the real namespace of CopyFrom.Namespace, which must exist.
-// Existing keys are never changed. Only writes when something was missing.
+// ns is the real (prefixed) namespace of sp. Generated and Fixed keys are filled in and,
+// once they exist, never changed. With CopyFrom, the listed keys are copied (renamed
+// through KeyMap) from the source Secret in the real namespace of CopyFrom.Namespace,
+// which must exist; copies always follow the source, so they are rewritten when it
+// changed. Only writes when something was missing or a copy was stale.
 func (s *Store) Ensure(ctx context.Context, ns string, sp SecretSpec, prefix func(base string) string) (map[string]string, error) {
 	existing, found, err := s.Kube.GetSecret(ctx, ns, sp.Name)
 	if err != nil {
 		return nil, err
 	}
-	if sp.providedElsewhere() {
+	if sp.ProvidedElsewhere() {
 		if !found {
 			return nil, fmt.Errorf("Secret %s/%s is created by another component — deploy it first", ns, sp.Name)
 		}
@@ -106,12 +108,15 @@ func (s *Store) Ensure(ctx context.Context, ns string, sp SecretSpec, prefix fun
 		}
 	}
 	if sp.CopyFrom != nil {
-		copied, err := s.copyMissing(ctx, sp, data, prefix)
+		copied, err := s.copied(ctx, sp, prefix)
 		if err != nil {
 			return nil, err
 		}
 		for key, v := range copied {
-			fill(key, v)
+			if old, ok := data[key]; !ok || old != v {
+				data[key] = v
+				changed = true
+			}
 		}
 	}
 	for _, key := range sp.Keys {
@@ -128,9 +133,10 @@ func (s *Store) Ensure(ctx context.Context, ns string, sp SecretSpec, prefix fun
 	return data, nil
 }
 
-// copyMissing reads only the source keys whose targets are not in data yet. Targets are
-// the KeyMap's keys, or, without a KeyMap, every key in sp.Keys under the same name.
-func (s *Store) copyMissing(ctx context.Context, sp SecretSpec, data map[string]string, prefix func(string) string) (map[string]string, error) {
+// copied reads the source and returns every key sp copies from it. Targets are the
+// KeyMap's keys, or, without a KeyMap, every key in sp.Keys that Generate and Fixed do
+// not provide, under the same name.
+func (s *Store) copied(ctx context.Context, sp SecretSpec, prefix func(string) string) (map[string]string, error) {
 	keyMap := sp.CopyFrom.KeyMap
 	if len(keyMap) == 0 {
 		keyMap = map[string]string{}
@@ -142,13 +148,7 @@ func (s *Store) copyMissing(ctx context.Context, sp SecretSpec, data map[string]
 			}
 		}
 	}
-	want := map[string]string{}
-	for target, source := range keyMap {
-		if _, ok := data[target]; !ok {
-			want[target] = source
-		}
-	}
-	if len(want) == 0 {
+	if len(keyMap) == 0 {
 		return nil, nil
 	}
 	srcNS := sp.CopyFrom.Namespace
@@ -159,7 +159,7 @@ func (s *Store) copyMissing(ctx context.Context, sp SecretSpec, data map[string]
 	if err != nil {
 		return nil, err
 	}
-	return pick(src, srcNS, sp.CopyFrom.Name, want)
+	return pick(src, srcNS, sp.CopyFrom.Name, keyMap)
 }
 
 // pick returns target -> src[source] for every entry of keyMap.

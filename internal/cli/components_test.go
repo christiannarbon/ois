@@ -40,6 +40,7 @@ var fakeState struct {
 	deployed  []string
 	deployErr map[string]error
 	health    map[string]components.Health
+	onDeploy  func(name string)
 }
 
 type fakeComp struct {
@@ -66,6 +67,9 @@ func (f *fakeComp) Render(rc components.RenderContext) ([]components.File, error
 }
 func (f *fakeComp) Deploy(ctx context.Context, d components.Deployer) error {
 	fakeState.deployed = append(fakeState.deployed, f.name)
+	if fakeState.onDeploy != nil {
+		fakeState.onDeploy(f.name)
+	}
 	if err := fakeState.deployErr[f.name]; err != nil {
 		return err
 	}
@@ -114,6 +118,7 @@ func newCompTest(t *testing.T) *compTest {
 	t.Helper()
 	fakeState.disabled, fakeState.deployed = map[string]bool{}, nil
 	fakeState.deployErr, fakeState.health = map[string]error{}, map[string]components.Health{}
+	fakeState.onDeploy = nil
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -211,8 +216,10 @@ func TestRenderDefaultDirProfileAndStaleFiles(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(stale, nil, 0o644); err != nil {
-		t.Fatal(err)
+	for _, p := range []string{stale, filepath.Join(filepath.Dir(stale), components.RenderMarker)} {
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	code, out, errOut := c.run("render", "fake", "--profile", "lake")
 	if code != ExitOK {
@@ -241,13 +248,17 @@ func TestDeployOrderSecretsAndOutput(t *testing.T) {
 		t.Fatalf("deployed %v", fakeState.deployed)
 	}
 	want := []string{
+		"kubectl --context ois-comptest get namespace fake -o json",
 		"apply Namespace fake",
 		"kubectl --context ois-comptest -n fake get secret ois-fake-credentials -o json",
+		"kubectl --context ois-comptest -n fake get deployment,statefulset -o json",
 		"apply namespace: fake",
+		"kubectl --context ois-comptest get namespace fake2 -o json",
 		"apply Namespace fake2",
 		"kubectl --context ois-comptest -n fake2 get secret ois-fake2-fake -o json",
 		"kubectl --context ois-comptest -n fake get secret ois-fake-credentials -o json",
 		"apply Secret fake2/ois-fake2-fake",
+		"kubectl --context ois-comptest -n fake2 get deployment,statefulset -o json",
 		"apply namespace: fake2",
 	}
 	if got := c.kubectlCalls(); !slices.Equal(got, want) {
@@ -301,7 +312,7 @@ func TestDeployNamespacePrefix(t *testing.T) {
 		t.Fatalf("code %d stderr %q", code, errOut)
 	}
 	calls := c.kubectlCalls()
-	if calls[0] != "apply Namespace lake-fake" || !slices.Contains(calls, "apply Secret lake-fake/ois-fake-credentials") {
+	if calls[1] != "apply Namespace lake-fake" || !slices.Contains(calls, "apply Secret lake-fake/ois-fake-credentials") {
 		t.Fatalf("calls %v", calls)
 	}
 	for _, line := range c.f.CommandLines()[1:] {

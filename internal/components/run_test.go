@@ -60,7 +60,8 @@ func TestRenderAll(t *testing.T) {
 	dir := t.TempDir()
 	stale := filepath.Join(dir, "test-a", "old.yaml")
 	other := filepath.Join(dir, "test-other", "keep.yaml")
-	for _, p := range []string{stale, other} {
+	marker := filepath.Join(dir, "test-a", RenderMarker)
+	for _, p := range []string{stale, other, marker} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -104,6 +105,7 @@ func TestRenderAllRejectsBadPaths(t *testing.T) {
 		"test-a//values.yaml",
 		"test-a/./values.yaml",
 		`test-a\values.yaml`,
+		"test-a/" + RenderMarker,
 	} {
 		dir := t.TempDir()
 		c := &renderer{fake: fake{name: "test-a"}, files: []File{{Path: p}}}
@@ -130,5 +132,43 @@ func TestRenderAllWritesNothingOnError(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Fatalf("wrote %v", entries)
+	}
+}
+
+// A folder ois did not write is never deleted; an empty one or one with the marker is.
+func TestRenderAllRefusesForeignFolder(t *testing.T) {
+	dir := t.TempDir()
+	mine := filepath.Join(dir, "test-b", "mine.txt")
+	if err := os.MkdirAll(filepath.Dir(mine), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mine, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "test-a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := &renderer{fake: fake{name: "test-a"}, files: []File{{Path: "test-a/values.yaml"}}}
+	b := &renderer{fake: fake{name: "test-b"}, files: []File{{Path: "test-b/values.yaml"}}}
+	_, err := RenderAll(RenderContext{}, []Component{a, b}, dir)
+	want := "refusing to replace " + filepath.Join(dir, "test-b") + ": ois did not write it (no .ois-render in it); choose another output directory"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := os.Stat(mine); err != nil {
+		t.Fatalf("user file removed: %v", err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(dir, "test-a")); len(entries) != 0 {
+		t.Fatalf("wrote test-a before refusing: %v", entries)
+	}
+	// After a render, the folder carries the marker and can be replaced again.
+	if _, err := RenderAll(RenderContext{}, []Component{a}, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "test-a", RenderMarker)); err != nil {
+		t.Fatalf("no marker: %v", err)
+	}
+	if _, err := RenderAll(RenderContext{}, []Component{a}, dir); err != nil {
+		t.Fatalf("second render: %v", err)
 	}
 }

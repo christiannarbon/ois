@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/christiannarbon/ois/internal/cluster"
 	"github.com/christiannarbon/ois/internal/components"
 )
 
@@ -29,15 +30,11 @@ type statusRow struct {
 }
 
 func runStatus(ctx context.Context, g *GlobalOptions) error {
-	r, t, err := g.Target(ctx)
+	r, rc, cs, err := loadComponents(g, nil)
 	if err != nil {
 		return err
 	}
-	rc, err := renderContext(r)
-	if err != nil {
-		return err
-	}
-	cs, err := components.Select(r, nil)
+	t, err := cluster.RequireContext(ctx, g.Runner(), r.Project, r.Profile)
 	if err != nil {
 		return err
 	}
