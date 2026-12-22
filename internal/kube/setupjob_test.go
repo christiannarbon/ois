@@ -248,3 +248,29 @@ func TestForgetSetupJob(t *testing.T) {
 		})
 	}
 }
+
+// Inputs change the hash; without inputs it stays the plain manifest hash recorded before.
+func TestSetupJobHashInputs(t *testing.T) {
+	plain := setupJobHash(jobManifest, nil)
+	if plain != jobHash() {
+		t.Fatalf("no inputs: %s, want %s", plain, jobHash())
+	}
+	a := setupJobHash(jobManifest, [][]byte{[]byte("key-1")})
+	b := setupJobHash(jobManifest, [][]byte{[]byte("key-2")})
+	split := setupJobHash(jobManifest, [][]byte{[]byte("key"), []byte("-1")})
+	if a == plain || a == b || a == split {
+		t.Fatalf("inputs not hashed apart: %s %s %s", a, b, split)
+	}
+}
+
+func TestRunSetupJobRerunsOnChangedInput(t *testing.T) {
+	f := (&execx.Fake{}).
+		On(getJobsCM, cmJSON(map[string]string{"buckets": jobHash()}), nil).
+		On(getJob, jobJSON("Complete"), nil)
+	err := New(f, demo).RunSetupJob(context.Background(), "storage", "buckets", jobManifest, time.Second, []byte("new-secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := setupJobHash(jobManifest, [][]byte{[]byte("new-secret")})
+	assertLines(t, f, getJobsCM, delJob, applyCmd, getJob, patchCmd(`"`+want+`"`))
+}
