@@ -194,7 +194,8 @@ func TestEnsureCopyFromWithKeyMap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"RUSTFS_ACCESS_KEY": "ak", "RUSTFS_SECRET_KEY": "already"}
+	// A copy follows its source: the stale value is replaced.
+	want := map[string]string{"RUSTFS_ACCESS_KEY": "ak", "RUSTFS_SECRET_KEY": "sk"}
 	a := applies(t, f)
 	if len(a) != 1 || !maps.Equal(a[0].StringData, want) || !maps.Equal(data, want) {
 		t.Fatalf("applies %+v, returned %v", a, data)
@@ -225,6 +226,24 @@ func TestEnsureCopyFromSameNames(t *testing.T) {
 	want := map[string]string{"access-key": "ak", "secret-key": "sk", "region": "us-east-1"}
 	if !maps.Equal(data, want) {
 		t.Fatalf("got %v", data)
+	}
+}
+
+// A copy that matches its source is not rewritten; the source is still read to compare.
+func TestEnsureCopyUpToDate(t *testing.T) {
+	const getSrc = "kubectl --context ois-demo -n storage get secret ois-storage-credentials -o json"
+	const getDst = "kubectl --context ois-demo -n processing get secret ois-flink-s3 -o json"
+	same := map[string]string{"access-key": "ak", "secret-key": "sk"}
+	f := (&execx.Fake{}).On(getDst, secretJSON(same), nil).On(getSrc, secretJSON(same), nil)
+	sp := SecretSpec{
+		Namespace: "processing", Name: "ois-flink-s3", Keys: []string{"access-key", "secret-key"},
+		CopyFrom: &SecretRef{Namespace: "storage", Name: "ois-storage-credentials"},
+	}
+	if _, err := newStore(f).Ensure(context.Background(), "processing", sp, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.CommandLines(); !slices.Equal(got, []string{getDst, getSrc}) {
+		t.Fatalf("calls %q", got)
 	}
 }
 
@@ -349,7 +368,8 @@ func TestCopyTo(t *testing.T) {
 				"processing", "ois-flink-s3", c.keys...); err != nil {
 				t.Fatal(err)
 			}
-			if got := f.CommandLines(); !slices.Equal(got, []string{getStorage, applyCmd, applyCmd}) {
+			getNS := "kubectl --context ois-demo get namespace processing -o json"
+			if got := f.CommandLines(); !slices.Equal(got, []string{getStorage, getNS, applyCmd, applyCmd}) {
 				t.Fatalf("calls %q", got)
 			}
 			a := applies(t, f)
