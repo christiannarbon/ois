@@ -1,0 +1,8 @@
+# Laptop budget. 768Mi keeps large uploads from running RustFS out of memory.
+helm:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 768Mi
