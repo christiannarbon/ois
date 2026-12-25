@@ -49,7 +49,7 @@ func TestValidateValid(t *testing.T) {
 		"cluster:     lean (4 CPU, 7168 MiB, 30g)\n" +
 		"profile:     dev  (target minikube, context ois-demo, tier dev)\n" +
 		"profiles:    dev\n" +
-		"components:  storage (not available yet)\n" +
+		"components:  storage\n" +
 		"streams:     0\n" +
 		"samples:     none\n" +
 		"✓ ois.yaml is valid\n"
@@ -79,7 +79,7 @@ func TestValidateComponentOrder(t *testing.T) {
 		t.Fatalf("code %d stderr %q", code, errOut)
 	}
 	// No component is registered in this build, so all three are listed in canonical order.
-	if !strings.Contains(out, "components:  storage (not available yet), catalog (not available yet), trino (not available yet)\n") {
+	if !strings.Contains(out, "components:  storage, catalog (not available yet), trino (not available yet)\n") {
 		t.Fatalf("stdout %q", out)
 	}
 }
