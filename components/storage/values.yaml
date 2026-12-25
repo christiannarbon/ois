@@ -16,12 +16,7 @@ storageclass:
   dataStorageSize: 10Gi
   logStorageSize: 256Mi
 
-resources:
-  requests:
-    cpu: 50m
-    memory: 256Mi
-  limits:
-    memory: 768Mi
+# CPU and memory come from tiers/<tier>.yaml.
 
 service:
   type: ClusterIP

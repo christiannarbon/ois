@@ -60,7 +60,11 @@ secret_version() { "${K[@]}" get secret "$1" -o jsonpath='{.metadata.resourceVer
 ROOT_BEFORE="$(secret_version rustfs-root)"
 RUNNING_BEFORE="$("${K[@]}" get deploy rustfs -o name 2>/dev/null || true)"
 
-TMP="$(mktemp)"; chmod 600 "$TMP"; trap 'rm -f "$TMP"' EXIT
+TMP="$(mktemp)"; chmod 600 "$TMP"
+TIER_VALUES="$(mktemp)"; trap 'rm -f "$TMP" "$TIER_VALUES"' EXIT
+# The tier file nests the chart values under helm:; pass that block on its own.
+awk '/^helm:/{on=1; next} /^[^[:space:]#]/{on=0} on{sub(/^  /, ""); print}' \
+  "${REPO_ROOT}/components/storage/tiers/dev.yaml" > "$TIER_VALUES"
 apply_secret() {
   cat > "$TMP"
   kubectl --context "$CTX" -n "$NS" create secret generic "$1" --from-env-file="$TMP" \
@@ -75,6 +79,7 @@ helm upgrade --install rustfs rustfs \
   --repo "$RUSTFS_CHART_REPO" --version "$RUSTFS_CHART_VERSION" \
   --kube-context "$CTX" --namespace "$NS" \
   -f "${REPO_ROOT}/components/storage/values.yaml" \
+  -f "$TIER_VALUES" \
   --set image.rustfs.tag="$RUSTFS_APP_VERSION" \
   --set image.initImage.tag="$BUSYBOX_VERSION" \
   --history-max 5 \

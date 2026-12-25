@@ -61,10 +61,14 @@ if [[ "${OFFLINE:-0}" == "1" ]]; then
 else
   # shellcheck source=../components/versions.env
   source components/versions.env
+  # Render through ois so the chart sees the same values files ois deploy passes.
+  OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
+  printf 'apiVersion: ois/v1alpha1\nproject: check\ncomponents:\n  storage: {}\n' > "$OUT/ois.yaml"
   rendered=true
-  R="$(helm template rustfs rustfs --repo "$RUSTFS_CHART_REPO" --version "$RUSTFS_CHART_VERSION" --namespace storage \
-    -f components/storage/values.yaml --set image.rustfs.tag="$RUSTFS_APP_VERSION" \
-    --set image.initImage.tag="$BUSYBOX_VERSION" 2>&1)" || rendered=false
+  R="$(go run ./cmd/ois -f "$OUT/ois.yaml" render -o "$OUT/render" storage 2>&1 \
+    && helm template rustfs rustfs --repo "$RUSTFS_CHART_REPO" --version "$RUSTFS_CHART_VERSION" --namespace storage \
+    -f "$OUT/render/storage/values.yaml" -f "$OUT/render/storage/values-dev.yaml" \
+    --set image.rustfs.tag="$RUSTFS_APP_VERSION" --set image.initImage.tag="$BUSYBOX_VERSION" 2>&1)" || rendered=false
   if $rendered; then
     problems=""
     images="$(sed -nE 's/^ *image: "?([^"]+)"?$/\1/p' <<<"$R" | sort -u)"
@@ -75,6 +79,8 @@ else
     grep -q "replicas: 1$" <<<"$R" || problems+="not single replica; "
     grep -q "storageClassName: \"\?standard" <<<"$R" || problems+="storageClass is not standard; "
     grep -q "rustfs-headless" <<<"$R" && problems+="headless service rendered; "
+    limit="$(awk '/limits:/{l=1} l&&/memory:/{print $2; exit}' "$OUT/render/storage/values-dev.yaml")"
+    grep -qE "memory: \"?${limit}\"?$" <<<"$R" || problems+="tier memory limit ${limit:-none} not applied; "
     if [[ -z "$problems" ]]; then pass "helm render (rustfs ${RUSTFS_CHART_VERSION})"; else fail "helm render: $problems"; fi
   else
     fail "helm render: $R"

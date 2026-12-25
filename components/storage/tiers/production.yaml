@@ -1,0 +1,8 @@
+# Placeholder: repeats the dev resources until production sizing is decided.
+helm:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 768Mi

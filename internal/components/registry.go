@@ -19,6 +19,17 @@ var defaultRegistry = newRegistry()
 // Register adds a component. Call from init(). Duplicate names panic.
 func Register(c Component) { defaultRegistry.register(c) }
 
+// ReplaceAll swaps the registered components for cs and returns a function that restores
+// them. Only tests call it, to run commands against fake components.
+func ReplaceAll(cs ...Component) (restore func()) {
+	prev := defaultRegistry
+	defaultRegistry = newRegistry()
+	for _, c := range cs {
+		defaultRegistry.register(c)
+	}
+	return func() { defaultRegistry = prev }
+}
+
 // Get returns a registered component.
 func Get(name string) (Component, bool) { return defaultRegistry.get(name) }
 

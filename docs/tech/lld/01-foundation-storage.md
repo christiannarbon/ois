@@ -49,6 +49,7 @@ so the address every consumer uses does not depend on the chart's naming.
 ## Configuration contract
 
 Assets: `components/storage/values.yaml` (Helm values),
+`components/storage/tiers/{dev,production}.yaml` (CPU and memory per tier, under `helm:`),
 `components/storage/service.yaml` (the `rustfs` Service) and
 `components/storage/buckets-job.yaml` (the buckets Job).
 `scripts/deploy-storage.sh` applies them in that order.
@@ -60,7 +61,7 @@ Assets: `components/storage/values.yaml` (Helm values),
 | Images | `image.rustfs.tag=$RUSTFS_APP_VERSION`, `image.initImage.tag=$BUSYBOX_VERSION` | passed with `--set` from `components/versions.env`, so a chart bump cannot silently change the app or pull a floating tag |
 | Deploy mode | `mode.standalone.enabled: true`, `mode.distributed.enabled: false`, `replicaCount: 1` | the chart defaults to distributed with 4 replicas; one pod and one data volume is enough for a single-node playground |
 | Persistence | `storageclass.name: standard`, `dataStorageSize: 10Gi`, `logStorageSize: 256Mi` | the chart default class `local-path` does not exist on Minikube, so its PVCs would stay `Pending` |
-| Resources | requests `cpu 50m / memory 256Mi`, limit `memory 768Mi` | measured: a 40 MiB upload OOM-killed RustFS at 256Mi; three concurrent 64 MiB uploads peak at ~380 MiB |
+| Resources | requests `cpu 50m / memory 256Mi`, limit `memory 768Mi`, in both tier files | measured: a 40 MiB upload OOM-killed RustFS at 256Mi; three concurrent 64 MiB uploads peak at ~380 MiB |
 | ServiceAccount | `serviceAccount.automount: false` | RustFS never talks to the Kubernetes API |
 | Ingress | `ingress.enabled: false` | the chart enables an nginx Ingress by default; there is no ingress controller and access is via Services |
 | Ports | S3 API `9000`, console `9001` | on both `rustfs` and `rustfs-svc` |
