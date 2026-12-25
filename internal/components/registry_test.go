@@ -183,3 +183,16 @@ func TestDefaultRegistry(t *testing.T) {
 		t.Fatalf("enabled on an empty spec: %v", err)
 	}
 }
+
+func TestReplaceAll(t *testing.T) {
+	before := names(All())
+	restore := ReplaceAll(&fake{name: "test-only"})
+	if got := names(All()); !slices.Equal(got, []string{"test-only"}) {
+		restore()
+		t.Fatalf("replaced registry %q", got)
+	}
+	restore()
+	if got := names(All()); !slices.Equal(got, before) || !slices.Contains(got, "storage") {
+		t.Fatalf("restored registry %q, want %q", got, before)
+	}
+}
