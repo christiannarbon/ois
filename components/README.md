@@ -43,7 +43,7 @@ Examples:
 - BI: `components/superset/values.yaml`
 
 **Convention Rules:**
-1. All custom configurations, resource overrides, replica counts, and container arguments **must** be declared within the respective `components/<component>/values.yaml` file.
+1. All custom configurations, replica counts, and container arguments **must** be declared within the respective `components/<component>/values.yaml` file. CPU and memory go in `components/<component>/tiers/dev.yaml` and `tiers/production.yaml`, under `helm:`; `ois` passes that block to Helm after `values.yaml`.
 2. Ad-hoc `--set` flags in deployment scripts are prohibited, with one exception: image tags pinned in `components/versions.env` are passed with `--set` so the registry stays the single source of versions. Credentials are never passed with `--set`.
 
 ## Secrets & Credentials Handling Policy
