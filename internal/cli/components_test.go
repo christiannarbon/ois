@@ -22,8 +22,8 @@ import (
 	"github.com/christiannarbon/ois/internal/spec"
 )
 
-// The fake components are enabled only for project "comptest", so other tests that use
-// the default registry never see them.
+// newCompTest registers only the fake components, so the real ones (storage) never run
+// here even though every valid spec enables storage.
 const compSpec = `apiVersion: ois/v1alpha1
 project: comptest
 components: {storage: {}}
@@ -49,12 +49,10 @@ type fakeComp struct {
 	secrets    func(rc components.RenderContext) []components.SecretSpec
 }
 
-func (f *fakeComp) Name() string          { return f.name }
-func (f *fakeComp) BaseNamespace() string { return f.name }
-func (f *fakeComp) DependsOn() []string   { return f.deps }
-func (f *fakeComp) Enabled(r *spec.Resolved) bool {
-	return r.Project == "comptest" && !fakeState.disabled[f.name]
-}
+func (f *fakeComp) Name() string                { return f.name }
+func (f *fakeComp) BaseNamespace() string       { return f.name }
+func (f *fakeComp) DependsOn() []string         { return f.deps }
+func (f *fakeComp) Enabled(*spec.Resolved) bool { return !fakeState.disabled[f.name] }
 func (f *fakeComp) RequiredSecrets(rc components.RenderContext) []components.SecretSpec {
 	return f.secrets(rc)
 }
@@ -89,23 +87,23 @@ func (f *fakeComp) Status(context.Context, components.Deployer) (components.Heal
 	return h, nil
 }
 
-func init() {
-	components.Register(&fakeComp{name: "fake", file: "values.yaml",
+var fakeComps = []components.Component{
+	&fakeComp{name: "fake", file: "values.yaml",
 		secrets: func(components.RenderContext) []components.SecretSpec {
 			return []components.SecretSpec{{
 				Label: "Fake (root)", Namespace: "fake", Name: "ois-fake-credentials",
 				Keys: []string{"user", "password"}, Fixed: map[string]string{"user": "admin"},
 				Generate: map[string]int{"password": 16}, Show: true,
 			}}
-		}})
-	components.Register(&fakeComp{name: "fake2", file: "config.yaml", deps: []string{"fake"},
+		}},
+	&fakeComp{name: "fake2", file: "config.yaml", deps: []string{"fake"},
 		secrets: func(components.RenderContext) []components.SecretSpec {
 			return []components.SecretSpec{{
 				Label: "Fake (fake2)", Namespace: "fake2", Name: "ois-fake2-fake",
 				Keys:     []string{"user", "password"},
 				CopyFrom: &components.SecretRef{Namespace: "fake", Name: "ois-fake-credentials"},
 			}}
-		}})
+		}},
 }
 
 type compTest struct {
@@ -119,6 +117,7 @@ func newCompTest(t *testing.T) *compTest {
 	fakeState.disabled, fakeState.deployed = map[string]bool{}, nil
 	fakeState.deployErr, fakeState.health = map[string]error{}, map[string]components.Health{}
 	fakeState.onDeploy = nil
+	t.Cleanup(components.ReplaceAll(fakeComps...))
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
