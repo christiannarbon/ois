@@ -1,0 +1,5 @@
+image:
+  rustfs:
+    tag: "0.0.0-test"
+  initImage:
+    tag: "0.0.1-test"
