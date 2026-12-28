@@ -414,9 +414,18 @@ func (k *Client) waitJob(ctx context.Context, ns, name string, timeout time.Dura
 	}
 }
 
+// Logs runs `kubectl logs -n ns <resource> --all-containers --tail=20` and returns the
+// last 20 lines of every container, e.g. Logs(ctx, "storage", "job/ois-storage-buckets").
+func (k *Client) Logs(ctx context.Context, ns, resource string) (string, error) {
+	res, err := k.Run.Run(ctx, k.kubectl(inNamespace(ns, "logs", resource, "--all-containers", "--tail=20")...))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(res.Stdout)), nil
+}
+
 func (k *Client) jobLogs(ctx context.Context, ns, name string) string {
-	res, err := k.Run.Run(ctx, k.kubectl(inNamespace(ns, "logs", "job/"+name, "--all-containers", "--tail=20")...))
-	logs := strings.TrimSpace(string(res.Stdout))
+	logs, err := k.Logs(ctx, ns, "job/"+name)
 	if err != nil || logs == "" {
 		return ""
 	}

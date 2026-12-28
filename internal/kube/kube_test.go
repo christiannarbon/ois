@@ -289,3 +289,19 @@ func TestAnnotate(t *testing.T) {
 		"kubectl --context ois-demo -n storage annotate statefulset/db ois/paused-replicas=2 --overwrite",
 		"kubectl --context ois-demo -n storage annotate statefulset/db ois/paused-replicas-")
 }
+
+func TestLogs(t *testing.T) {
+	const cmd = "kubectl --context ois-demo -n storage logs job/ois-storage-buckets --all-containers --tail=20"
+	f := (&execx.Fake{}).On(cmd, execx.Result{Stdout: []byte("bucket warehouse: created\nbucket flink: exists\n")}, nil)
+	got, err := newClient(f).Logs(context.Background(), "storage", "job/ois-storage-buckets")
+	if err != nil || got != "bucket warehouse: created\nbucket flink: exists" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	assertLines(t, f, cmd)
+
+	boom := errors.New("pods not found")
+	f = (&execx.Fake{}).On(cmd, execx.Result{}, boom)
+	if _, err := newClient(f).Logs(context.Background(), "storage", "job/ois-storage-buckets"); !errors.Is(err, boom) {
+		t.Fatalf("err %v", err)
+	}
+}

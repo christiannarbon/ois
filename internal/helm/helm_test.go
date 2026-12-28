@@ -26,18 +26,18 @@ func TestUpgradeInstall(t *testing.T) {
 			Version: "0.0.80", ValuesFiles: []string{"/tmp/r/values.yaml", "/tmp/r/values-dev.yaml"},
 			Wait: true, Timeout: 5 * time.Minute,
 		}, "helm upgrade --install rustfs rustfs --repo https://charts.rustfs.com --version 0.0.80" +
-			" --namespace storage --create-namespace --kube-context ois-demo" +
+			" --namespace storage --create-namespace --kube-context ois-demo --history-max 5" +
 			" -f /tmp/r/values.yaml -f /tmp/r/values-dev.yaml --wait --timeout 5m0s"},
 		{"oci chart, default timeout", Release{
 			Name: "polaris", Namespace: "catalog", Chart: "oci://ghcr.io/example/charts/polaris",
 			Version: "1.2.0", Wait: true,
 		}, "helm upgrade --install polaris oci://ghcr.io/example/charts/polaris --version 1.2.0" +
-			" --namespace catalog --create-namespace --kube-context ois-demo --wait --timeout 10m0s"},
+			" --namespace catalog --create-namespace --kube-context ois-demo --history-max 5 --wait --timeout 10m0s"},
 		{"no wait", Release{
 			Name: "x", Namespace: "ns", Chart: "x", Repo: "https://example.org/charts", Version: "1.0.0",
 			Timeout: time.Minute,
 		}, "helm upgrade --install x x --repo https://example.org/charts --version 1.0.0" +
-			" --namespace ns --create-namespace --kube-context ois-demo"},
+			" --namespace ns --create-namespace --kube-context ois-demo --history-max 5"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

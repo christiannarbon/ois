@@ -2,6 +2,7 @@ package components
 
 import (
 	"io/fs"
+	"maps"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -14,7 +15,11 @@ import (
 const storageSpec = "apiVersion: ois/v1alpha1\nproject: demo\ncomponents:\n  storage: {}\n"
 
 // A fixed image, not the real versions.env, so goldens survive version bumps.
-var storageVersions = map[string]string{"AWSCLI_IMAGE": "amazon/aws-cli:2.0.0-test"}
+var storageVersions = map[string]string{
+	"AWSCLI_IMAGE":       "amazon/aws-cli:2.0.0-test",
+	"RUSTFS_APP_VERSION": "0.0.0-test",
+	"BUSYBOX_VERSION":    "0.0.1-test",
+}
 
 func TestStorageRender(t *testing.T) {
 	assertGoldenTiers(t, &Storage{}, storageSpec, storageVersions)
@@ -30,6 +35,7 @@ func TestStorageRender(t *testing.T) {
 		}{
 			{"storage/values.yaml", KindHelmValues},
 			{"storage/values-" + tier + ".yaml", KindHelmValues},
+			{"storage/values-images.yaml", KindHelmValues},
 			{"storage/service.yaml", KindManifest},
 			{"storage/buckets-job.yaml", KindManifest},
 		}
@@ -41,7 +47,7 @@ func TestStorageRender(t *testing.T) {
 				t.Errorf("tier %s: file %d is %s (%s), want %s (%s)", tier, i, files[i].Path, files[i].Kind, w.path, w.kind)
 			}
 		}
-		job := string(files[3].Content)
+		job := string(files[4].Content)
 		if !strings.Contains(job, "image: amazon/aws-cli:2.0.0-test\n") || strings.Contains(job, "__") {
 			t.Errorf("tier %s: image not replaced:\n%s", tier, job)
 		}
@@ -61,7 +67,7 @@ func TestStorageRenderNamespacePrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range files[2:] {
+	for _, f := range files[3:] {
 		var m struct {
 			Metadata struct{ Namespace string } `yaml:"metadata"`
 		}
@@ -75,16 +81,24 @@ func TestStorageRenderNamespacePrefix(t *testing.T) {
 			t.Errorf("%s: base namespace left in:\n%s", f.Path, f.Content)
 		}
 	}
-	if !strings.Contains(string(files[3].Content), `"http://rustfs.lake-storage.svc.cluster.local:9000"`) {
-		t.Errorf("buckets Job endpoint not prefixed:\n%s", files[3].Content)
+	if !strings.Contains(string(files[4].Content), `"http://rustfs.lake-storage.svc.cluster.local:9000"`) {
+		t.Errorf("buckets Job endpoint not prefixed:\n%s", files[4].Content)
 	}
 }
 
-func TestStorageRenderNeedsAWSCLIImage(t *testing.T) {
-	for _, v := range []map[string]string{{}, {"AWSCLI_IMAGE": ""}} {
-		_, err := (&Storage{}).Render(testRenderContext(t, storageSpec, spec.TierDev, v))
-		if err == nil || err.Error() != "AWSCLI_IMAGE is not pinned in versions.env" {
-			t.Errorf("versions %v: got %v", v, err)
+func TestStorageRenderNeedsPinnedVersions(t *testing.T) {
+	for _, key := range []string{"AWSCLI_IMAGE", "RUSTFS_APP_VERSION", "BUSYBOX_VERSION"} {
+		for _, missing := range []bool{true, false} {
+			v := maps.Clone(storageVersions)
+			if missing {
+				delete(v, key)
+			} else {
+				v[key] = ""
+			}
+			_, err := (&Storage{}).Render(testRenderContext(t, storageSpec, spec.TierDev, v))
+			if want := key + " is not pinned in versions.env"; err == nil || err.Error() != want {
+				t.Errorf("versions %v: got %v, want %q", v, err, want)
+			}
 		}
 	}
 }
