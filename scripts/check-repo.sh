@@ -68,7 +68,7 @@ else
   R="$(go run ./cmd/ois -f "$OUT/ois.yaml" render -o "$OUT/render" storage 2>&1 \
     && helm template rustfs rustfs --repo "$RUSTFS_CHART_REPO" --version "$RUSTFS_CHART_VERSION" --namespace storage \
     -f "$OUT/render/storage/values.yaml" -f "$OUT/render/storage/values-dev.yaml" \
-    --set image.rustfs.tag="$RUSTFS_APP_VERSION" --set image.initImage.tag="$BUSYBOX_VERSION" 2>&1)" || rendered=false
+    -f "$OUT/render/storage/values-images.yaml" 2>&1)" || rendered=false
   if $rendered; then
     problems=""
     images="$(sed -nE 's/^ *image: "?([^"]+)"?$/\1/p' <<<"$R" | sort -u)"
