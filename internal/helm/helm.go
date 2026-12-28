@@ -36,7 +36,11 @@ type Release struct {
 	Timeout     time.Duration // default 10m when zero
 }
 
-const defaultTimeout = 10 * time.Minute
+const (
+	defaultTimeout = 10 * time.Minute
+	// historyMax bounds the release Secrets helm keeps; each upgrade adds one.
+	historyMax = "5"
+)
 
 func (r Release) validate() error {
 	oci := strings.HasPrefix(r.Chart, "oci://")
@@ -54,7 +58,7 @@ func (r Release) validate() error {
 // UpgradeInstall runs:
 //
 //	helm upgrade --install <name> <chart> [--repo <repo>] --version <v>
-//	  --namespace <ns> --create-namespace --kube-context <ctx>
+//	  --namespace <ns> --create-namespace --kube-context <ctx> --history-max 5
 //	  [-f <values>]... [--wait --timeout <t>]
 func (c *Client) UpgradeInstall(ctx context.Context, r Release) error {
 	if err := r.validate(); err != nil {
@@ -65,7 +69,7 @@ func (c *Client) UpgradeInstall(ctx context.Context, r Release) error {
 		args = append(args, "--repo", r.Repo)
 	}
 	args = append(args, "--version", r.Version, "--namespace", r.Namespace, "--create-namespace",
-		"--kube-context", c.Context)
+		"--kube-context", c.Context, "--history-max", historyMax)
 	for _, f := range r.ValuesFiles {
 		args = append(args, "-f", f)
 	}
