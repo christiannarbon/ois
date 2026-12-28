@@ -6,9 +6,9 @@ metadata:
   labels:
     app.kubernetes.io/part-of: open-iceberg-stack
     app.kubernetes.io/component: storage
+    ois/job-kind: setup
 spec:
   backoffLimit: 4
-  ttlSecondsAfterFinished: 600
   template:
     spec:
       restartPolicy: OnFailure
